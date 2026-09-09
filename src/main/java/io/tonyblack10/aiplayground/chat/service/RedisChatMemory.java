@@ -13,7 +13,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Component;
-import redis.clients.jedis.JedisPooled;
+import redis.clients.jedis.RedisClient;
 
 @Component
 public class RedisChatMemory implements ChatMemoryRepository {
@@ -22,11 +22,11 @@ public class RedisChatMemory implements ChatMemoryRepository {
   private static final String KEY_PREFIX = "chat:memory:";
   private static final long TTL_SECONDS = 3600;
 
-  private final JedisPooled jedis;
+  private final RedisClient jedis;
   private final ObjectMapper objectMapper;
 
-  public RedisChatMemory(JedisPooled jedisPooled, ObjectMapper objectMapper) {
-    this.jedis = jedisPooled;
+  public RedisChatMemory(RedisClient redisClient, ObjectMapper objectMapper) {
+    this.jedis = redisClient;
     this.objectMapper = objectMapper;
   }
 

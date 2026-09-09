@@ -52,6 +52,25 @@ app:
           prefix: "custom-prefix:"
           vector-algorithm: HNSW
           initialize-schema: true
+    agentic:
+      query-rewrite:
+        enabled: true        # one cheap LLM call per search; reliably improves vector-search recall/precision
+      multi-query:
+        enabled: false        # N extra LLM calls + N retrievals per search; off by default - the MCP tool can be
+                               # invoked repeatedly inside another agent's loop, so cost/latency multiplies fast
+        count: 3
+        include-original: true
+      dedup:
+        enabled: true         # local only, no LLM call; catches near-duplicate chunks the joiner's id-based
+                               # dedup misses (chunk-boundary overlap, same doc re-ingested from two sources)
+        hash-prefix-chars: 300
+      rerank:
+        enabled: false        # one batched LLM call per search to filter/score relevance; off by default
+        min-score: 0.5
+        max-content-chars: 500
+      empty-context:
+        allow-empty: false    # chat path only: when nothing relevant is found, tell the user instead of
+                               # letting the LLM answer ungrounded
   user:
     accounts:
       user01: "{noop}pass01"

@@ -18,7 +18,7 @@ import reactor.core.scheduler.Schedulers;
 @Service
 public class DocumentParserService {
 
-  private static final TokenTextSplitter SPLITTER = new TokenTextSplitter();
+  private static final TokenTextSplitter SPLITTER = TokenTextSplitter.builder().build();
 
   public Mono<List<Document>> parse(FilePart filePart) {
     return DataBufferUtils.join(filePart.content())

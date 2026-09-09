@@ -170,7 +170,7 @@ public class MondayImportService {
           .toList();
 
       List<Document> allChunks = rawDocs.isEmpty() ? List.of()
-          : new TokenTextSplitter().apply(rawDocs);
+          : TokenTextSplitter.builder().build().apply(rawDocs);
 
       List<String> errors = outcomes.stream()
           .map(ItemOutcome::error)

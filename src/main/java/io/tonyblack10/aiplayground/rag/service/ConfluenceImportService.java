@@ -163,7 +163,7 @@ public class ConfluenceImportService {
               "pageId", pageId,
               "title", title
           ));
-          return new TokenTextSplitter().apply(List.of(doc));
+          return TokenTextSplitter.builder().build().apply(List.of(doc));
         }).subscribeOn(Schedulers.boundedElastic()));
   }
 

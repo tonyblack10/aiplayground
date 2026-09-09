@@ -11,9 +11,9 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.mcp.McpToolUtils;
-import org.springframework.ai.model.ModelOptionsUtils;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.ai.util.JsonHelper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -22,6 +22,8 @@ import reactor.core.scheduler.Schedulers;
 
 @Configuration
 public class McpToolsConfig {
+
+    private static final JsonHelper JSON = new JsonHelper();
 
     @Bean
     public List<AsyncToolSpecification> ragSearchToolSpecifications(RagSearchMcpTools ragSearchMcpTools) {
@@ -32,12 +34,10 @@ public class McpToolsConfig {
                     .getToolCallbacks()
             )
             .map(toolCallback -> {
-                var tool = McpSchema.Tool.builder()
-                    .name(toolCallback.getToolDefinition().name())
+                var tool = McpSchema.Tool.builder(
+                        toolCallback.getToolDefinition().name(),
+                        JSON.fromJsonToMap(toolCallback.getToolDefinition().inputSchema()))
                     .description(toolCallback.getToolDefinition().description())
-                    .inputSchema(ModelOptionsUtils.jsonToObject(
-                        toolCallback.getToolDefinition().inputSchema(),
-                        McpSchema.JsonSchema.class))
                     .build();
 
                 return new AsyncToolSpecification(tool,
@@ -64,11 +64,11 @@ public class McpToolsConfig {
             }
             try {
                 String result = toolCallback.call(
-                    ModelOptionsUtils.toJsonString(request.arguments()),
+                    JSON.toJson(request.arguments()),
                     new ToolContext(ctxMap));
-                return new McpSchema.CallToolResult(result, false);
+                return McpSchema.CallToolResult.builder().addTextContent(result).isError(false).build();
             } catch (Exception e) {
-                return new McpSchema.CallToolResult(e.getMessage(), true);
+                return McpSchema.CallToolResult.builder().addTextContent(e.getMessage()).isError(true).build();
             }
         }).subscribeOn(Schedulers.boundedElastic());
     }

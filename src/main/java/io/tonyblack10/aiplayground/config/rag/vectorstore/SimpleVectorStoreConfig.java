@@ -50,7 +50,7 @@ public class SimpleVectorStoreConfig {
       TextReader textReader = new TextReader(faq);
       textReader.getCustomMetadata().put("filename", "faq.txt");
       List<Document> documents = textReader.get();
-      TextSplitter textSplitter = new TokenTextSplitter();
+      TextSplitter textSplitter = TokenTextSplitter.builder().build();
       List<Document> splitDocuments = textSplitter.apply(documents);
       simpleVectorStore.add(splitDocuments);
       documentRegistry.register("simpleVectorStore", splitDocuments);

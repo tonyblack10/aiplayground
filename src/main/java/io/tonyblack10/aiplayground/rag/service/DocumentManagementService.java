@@ -8,12 +8,12 @@ import io.tonyblack10.aiplayground.rag.model.MondayImportResult;
 import io.tonyblack10.aiplayground.rag.model.S3ImportResult;
 import io.tonyblack10.aiplayground.rag.model.UrlLinksImportResult;
 import io.tonyblack10.aiplayground.rag.registry.DocumentRegistry;
+import io.tonyblack10.aiplayground.rag.retrieval.AgenticRetrievalPipeline;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.codec.multipart.FilePart;
@@ -34,6 +34,7 @@ public class DocumentManagementService {
   private final S3ImportService s3ImportService;
   private final UrlLinksImportService urlLinksImportService;
   private final ImportRecordS3Repository importRecordRepository;
+  private final AgenticRetrievalPipeline agenticRetrievalPipeline;
 
   public DocumentManagementService(
       VectorStoreRegistry vectorStoreRegistry,
@@ -44,7 +45,8 @@ public class DocumentManagementService {
       MondayImportService mondayImportService,
       S3ImportService s3ImportService,
       UrlLinksImportService urlLinksImportService,
-      ImportRecordS3Repository importRecordRepository) {
+      ImportRecordS3Repository importRecordRepository,
+      AgenticRetrievalPipeline agenticRetrievalPipeline) {
     this.vectorStoreRegistry = vectorStoreRegistry;
     this.documentRegistry = documentRegistry;
     this.parserService = parserService;
@@ -54,6 +56,7 @@ public class DocumentManagementService {
     this.s3ImportService = s3ImportService;
     this.urlLinksImportService = urlLinksImportService;
     this.importRecordRepository = importRecordRepository;
+    this.agenticRetrievalPipeline = agenticRetrievalPipeline;
   }
 
   public Mono<List<DocumentEntry>> listDocuments(String storeId) {
@@ -280,18 +283,7 @@ public class DocumentManagementService {
 
   public Mono<List<Document>> semanticSearch(
       String storeId, String query, int topK, double similarityThreshold, String filterExpression) {
-    return Mono.fromCallable(() -> {
-      VectorStore store = vectorStoreRegistry.getStore(storeId);
-      SearchRequest.Builder builder = SearchRequest.builder()
-          .query(query)
-          .topK(topK)
-          .similarityThreshold(similarityThreshold);
-
-      if (filterExpression != null && !filterExpression.isBlank()) {
-        builder.filterExpression(filterExpression);
-      }
-      return store.similaritySearch(builder.build());
-    }).subscribeOn(Schedulers.boundedElastic());
+    return agenticRetrievalPipeline.retrieve(storeId, query, topK, similarityThreshold, filterExpression);
   }
 
   private String extractRepoName(String repoUrl) {

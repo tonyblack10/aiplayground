@@ -3,6 +3,7 @@ package io.tonyblack10.aiplayground.chat.web;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tonyblack10.aiplayground.chat.service.ChatService;
+import io.tonyblack10.aiplayground.chat.service.RagSearchSettings;
 import io.tonyblack10.aiplayground.config.security.RagAuthorityHelper;
 import io.tonyblack10.aiplayground.rag.service.VectorStoreRegistry;
 import org.springframework.security.core.Authentication;
@@ -68,6 +69,9 @@ public class ChatController {
       @RequestParam(defaultValue = "0.7") double temperature,
       @RequestParam(defaultValue = "false") boolean useRag,
       @RequestParam(defaultValue = "") String storeId,
+      @RequestParam(required = false) Integer topK,
+      @RequestParam(required = false) Double similarityThreshold,
+      @RequestParam(required = false) String filterExpression,
       Authentication authentication,
       WebSession session) {
 
@@ -75,7 +79,8 @@ public class ChatController {
     log.debug("Streaming chat for session {} with model {} (useRag={}, store={})",
         conversationId, model, useRag, storeId);
 
-    return chatService.stream(message, conversationId, model, temperature, useRag, storeId, authentication)
+    RagSearchSettings ragSettings = new RagSearchSettings(storeId, topK, similarityThreshold, filterExpression);
+    return chatService.stream(message, conversationId, model, temperature, useRag, ragSettings, authentication)
         .map(token -> {
           try {
             // JSON-encode the token so the SSE spec does not strip leading spaces
