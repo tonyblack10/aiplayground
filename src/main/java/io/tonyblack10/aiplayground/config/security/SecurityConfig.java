@@ -6,6 +6,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
@@ -34,8 +35,27 @@ public class SecurityConfig {
                 .build();
     }
 
+    /**
+     * Dedicated chain for {@code POST /api-token/generate-basic}: authenticates via the
+     * standard {@code Authorization: Basic <base64(user:password)>} header (RFC 7617)
+     * instead of the browser session used by the rest of the app, so external/programmatic
+     * clients can fetch an MCP JWT without going through the login form first.
+     */
     @Bean
     @Order(2)
+    public SecurityWebFilterChain apiTokenBasicAuthFilterChain(ServerHttpSecurity http,
+                                                                AppAuthenticationManager authManager) {
+        return http
+                .securityMatcher(ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST, "/api-token/generate-basic"))
+                .csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .httpBasic(basic -> basic.authenticationManager(authManager))
+                .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
+                .authorizeExchange(auth -> auth.anyExchange().authenticated())
+                .build();
+    }
+
+    @Bean
+    @Order(3)
     public SecurityWebFilterChain webSecurityFilterChain(ServerHttpSecurity http,
                                                          AppAuthenticationManager authManager) {
         return http
