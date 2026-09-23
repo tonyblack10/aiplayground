@@ -32,6 +32,14 @@ spring:
     deserialization:
       fail-on-unknown-properties: false
 
+management:
+  endpoints:
+    web:
+      exposure:
+        # 'metrics' exposes rag.agentic.stage / rag.agentic.cache (this pipeline's own counters) and
+        # gen_ai.client.token.usage (Spring AI's), useful to compare LLM-call/token cost per search.
+        include: health,metrics
+
 app:
   frontend:
     base-url: ${APP_FRONTEND_BASE_URL:}
@@ -71,6 +79,31 @@ app:
       empty-context:
         allow-empty: false    # chat path only: when nothing relevant is found, tell the user instead of
                                # letting the LLM answer ungrounded
+      auxiliary:
+        model: gpt-4.1-nano   # small, deterministic model for rewrite/expansion/rerank - not the main chat model
+        rewrite-expand-max-tokens: 256
+        rerank-max-tokens: 512
+      cache:
+        enabled: true          # in-memory (Caffeine) cache of MCP search results, keyed by store+query+params;
+                                # avoids repeating LLM calls and vector-store searches for a query an agent loop
+                                # has already asked
+        ttl-seconds: 600
+        max-size: 500
+      profiles:
+        mcp:                   # applied only to the searchRagDocuments MCP tool - the caller there is itself an
+                                # LLM agent, so this profile is adaptive (skip LLM stages when a plain similarity
+                                # search already looks confident) and trims the response it pays for in tokens
+          default-similarity-threshold: 0.5
+          max-content-chars: 1500
+          max-total-chars: 6000
+          metadata-keys: [ source, title, url ]
+          use-rewrite: true
+          use-multi-query: false
+          use-rerank: false
+          adaptive:
+            enabled: true
+            confident-score: 0.75
+            min-hits: 1
   user:
     accounts:
       user01: "{noop}pass01"

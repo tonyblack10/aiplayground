@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.postretrieval.document.DocumentPostProcessor;
@@ -19,6 +20,8 @@ import org.springframework.ai.rag.postretrieval.document.DocumentPostProcessor;
  * normalized content prefix. No LLM call; safe to leave always-on.
  */
 public class ContentHashDedupPostProcessor implements DocumentPostProcessor {
+
+  private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
   private final int hashPrefixChars;
 
@@ -41,7 +44,7 @@ public class ContentHashDedupPostProcessor implements DocumentPostProcessor {
   }
 
   private String normalize(String text) {
-    String normalized = text.strip().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    String normalized = WHITESPACE.matcher(text.strip().toLowerCase(Locale.ROOT)).replaceAll(" ");
     return normalized.substring(0, Math.min(normalized.length(), hashPrefixChars));
   }
 }

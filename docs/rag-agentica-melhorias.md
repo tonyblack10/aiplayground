@@ -79,7 +79,7 @@ Essa etapa roda **por padrão em toda busca**, pois é uma chamada de IA barata 
 #### 2. Expansão em múltiplas perguntas (Multi-Query Expansion)
 Opcionalmente, o sistema pode gerar **várias variações** da pergunta original (por exemplo, 3 formulações diferentes) e buscar por todas elas ao mesmo tempo. Isso aumenta a chance de encontrar documentos relevantes que usam um vocabulário diferente do da pergunta original.
 
-Essa etapa vem **desligada por padrão**, porque multiplica o número de buscas e de chamadas de IA — fica disponível para quando a qualidade da busca precisar de um reforço extra.
+Essa etapa custa **1 chamada de IA** (que gera as N variações de uma vez, não uma chamada por variação) mais N buscas vetoriais adicionais. Vem **desligada por padrão**, porque multiplica o número de buscas — fica disponível para quando a qualidade da busca precisar de um reforço extra.
 
 #### 3. Busca vetorial
 É a mesma busca por similaridade de sempre — só que agora pode rodar uma vez (pergunta reescrita) ou várias vezes (se a expansão estiver ligada), sempre contra o vector store selecionado (Simple, pgvector ou Redis).
@@ -120,7 +120,7 @@ O mesmo pipeline (`AgenticRetrievalPipeline`) atende dois pontos de entrada do s
 - **Chat da aplicação** — quando o usuário ativa "usar RAG" na conversa, o pipeline monta um "advisor" que enriquece a pergunta com contexto antes de a IA responder.
 - **Ferramenta `searchRagDocuments` (MCP)** — permite que **outros agentes de IA** (fora deste projeto) façam buscas na base de documentos com a mesma qualidade de busca usada no chat.
 
-Ter um único pipeline compartilhado evita que as duas portas de entrada tenham comportamentos de busca diferentes — o que antes não era garantido, já que cada uma tinha sua própria lógica de busca.
+Ter um único pipeline compartilhado evita que as duas portas de entrada tenham comportamentos de busca diferentes — o que antes não era garantido, já que cada uma tinha sua própria lógica de busca. A ferramenta MCP usa um perfil de configuração próprio, mais econômico — veja a [seção 7](#7-perfil-específico-da-ferramenta-searchragdocuments-mcp).
 
 ---
 
@@ -131,7 +131,7 @@ Todas as etapas "agênticas" são configuráveis em `application.yaml`, sob `app
 | Etapa | Ligada por padrão? | Usa IA? |
 |---|---|---|
 | Reescrita da pergunta | Sim | Sim (1 chamada) |
-| Expansão em múltiplas perguntas | Não | Sim (N chamadas) |
+| Expansão em múltiplas perguntas | Não | Sim (1 chamada, gera N variações) |
 | Remoção de duplicatas por conteúdo | Sim | Não |
 | Reclassificação por relevância | Não | Sim (1 chamada batelada) |
 | Responder mesmo sem contexto relevante encontrado | Não (chat avisa o usuário) | — |
@@ -140,7 +140,21 @@ A ideia por trás dos valores padrão é simples: manter ligado o que **sempre**
 
 ---
 
-## 7. Resumo
+## 7. Perfil específico da ferramenta `searchRagDocuments` (MCP)
+
+Quem chama essa ferramenta é **outro agente de IA**, não uma pessoa: ele já costuma escrever perguntas objetivas, pode chamar a ferramenta várias vezes seguidas dentro do próprio raciocínio, e paga em tokens tudo que a ferramenta devolve. Por isso essa ferramenta usa um **perfil próprio** (`app.rag.agentic.profiles.mcp`) em cima do mesmo pipeline, com duas ideias a mais além do que já foi descrito:
+
+**Busca adaptativa** — antes de gastar qualquer chamada de IA, a ferramenta faz a busca vetorial com a pergunta exatamente como o agente mandou. Se o resultado já vem com boa pontuação de similaridade (`adaptive.confident-score`, padrão 0.75) e pelo menos `adaptive.min-hits` resultado, a busca **para por aí** — zero chamadas de IA. Só quando esse resultado não parece bom o suficiente é que a reescrita (e a expansão, se ligada) entram em ação, e o resultado da pergunta reescrita é **somado** ao resultado da busca original, não o substitui.
+
+**Resposta enxuta** — como quem lê a resposta é outro modelo, ela é limitada por: um score mínimo padrão mais alto (`default-similarity-threshold`, 0.5, em vez de aceitar qualquer resultado), um limite de caracteres por trecho e para a resposta inteira (`max-content-chars` / `max-total-chars`), e uma lista fixa de metadados devolvidos (`metadata-keys`) em vez de todos os metadados do documento.
+
+**Cache** — como o mesmo agente pode repetir a mesma pergunta dentro do próprio loop, o resultado final de cada busca (por store + pergunta + parâmetros) fica em cache por um tempo curto (`app.rag.agentic.cache`, 10 minutos por padrão). O cache de uma base é limpo automaticamente sempre que documentos são importados ou removidos dela.
+
+O chat da aplicação e o painel de busca do admin **não usam** esse perfil — continuam com o comportamento padrão descrito nas seções anteriores.
+
+---
+
+## 8. Resumo
 
 A migração do RAG simples para o RAG Agêntico troca uma busca "de tiro único" por um **pipeline de etapas configuráveis**, cada uma resolvendo um problema específico da abordagem antiga:
 

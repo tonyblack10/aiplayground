@@ -9,6 +9,7 @@ import io.tonyblack10.aiplayground.rag.model.S3ImportResult;
 import io.tonyblack10.aiplayground.rag.model.UrlLinksImportResult;
 import io.tonyblack10.aiplayground.rag.registry.DocumentRegistry;
 import io.tonyblack10.aiplayground.rag.retrieval.AgenticRetrievalPipeline;
+import io.tonyblack10.aiplayground.rag.retrieval.RetrievalProfile;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -87,9 +88,7 @@ public class DocumentManagementService {
               .flatMapSequential(entry ->
                   parserService.parseTika(entry.getValue(), entry.getKey())
                       .flatMap(docs -> Mono.fromCallable(() -> {
-                        VectorStore store = vectorStoreRegistry.getStore(storeId);
-                        store.add(docs);
-                        documentRegistry.register(storeId, docs);
+                        addAndRegister(storeId, docs);
                         return new FileUploadResult(entry.getKey(), true, docs.size(), null);
                       }).subscribeOn(Schedulers.boundedElastic()))
                       .onErrorResume(e -> Mono.just(
@@ -102,9 +101,7 @@ public class DocumentManagementService {
   public Mono<List<DocumentEntry>> uploadFile(String storeId, FilePart filePart) {
     return parserService.parse(filePart)
         .flatMap(docs -> Mono.fromCallable(() -> {
-          VectorStore store = vectorStoreRegistry.getStore(storeId);
-          store.add(docs);
-          documentRegistry.register(storeId, docs);
+          addAndRegister(storeId, docs);
           return documentRegistry.getDocuments(storeId);
         }).subscribeOn(Schedulers.boundedElastic()));
   }
@@ -113,11 +110,7 @@ public class DocumentManagementService {
       String storeId, String repoUrl, String branch, List<String> folders, String importedBy) {
     return gitHubImportService.importFromGitHub(repoUrl, branch, folders)
         .flatMap(docs -> Mono.fromCallable(() -> {
-          VectorStore store = vectorStoreRegistry.getStore(storeId);
-          if (!docs.isEmpty()) {
-            store.add(docs);
-            documentRegistry.register(storeId, docs);
-          }
+          addAndRegister(storeId, docs);
           importRecordRepository.save(new DocumentImportRecord(
               UUID.randomUUID().toString(),
               extractRepoName(repoUrl),
@@ -165,11 +158,7 @@ public class DocumentManagementService {
   private Mono<ConfluenceImportResult> storeConfluenceResult(
       String storeId, ConfluenceImportResult result, DocumentImportRecord record) {
     return Mono.fromCallable(() -> {
-      if (!result.documents().isEmpty()) {
-        VectorStore store = vectorStoreRegistry.getStore(storeId);
-        store.add(result.documents());
-        documentRegistry.register(storeId, result.documents());
-      }
+      addAndRegister(storeId, result.documents());
       importRecordRepository.save(record);
       return new ConfluenceImportResult(
           result.pagesProcessed(),
@@ -187,11 +176,7 @@ public class DocumentManagementService {
         : mondayImportService.importFromItems(boardId, itemIds);
     return importMono
         .flatMap(result -> Mono.fromCallable(() -> {
-          if (!result.documents().isEmpty()) {
-            VectorStore store = vectorStoreRegistry.getStore(storeId);
-            store.add(result.documents());
-            documentRegistry.register(storeId, result.documents());
-          }
+          addAndRegister(storeId, result.documents());
           boolean hasItems = !itemIds.isEmpty();
           importRecordRepository.save(new DocumentImportRecord(
               UUID.randomUUID().toString(),
@@ -219,11 +204,7 @@ public class DocumentManagementService {
       String storeId, String bucketName, String prefix, List<String> extensions, String importedBy) {
     return s3ImportService.importFromBucket(bucketName, prefix, extensions)
         .flatMap(result -> Mono.fromCallable(() -> {
-          if (!result.documents().isEmpty()) {
-            VectorStore store = vectorStoreRegistry.getStore(storeId);
-            store.add(result.documents());
-            documentRegistry.register(storeId, result.documents());
-          }
+          addAndRegister(storeId, result.documents());
           importRecordRepository.save(new DocumentImportRecord(
               UUID.randomUUID().toString(),
               "s3://" + bucketName + (prefix.isBlank() ? "" : "/" + prefix),
@@ -249,11 +230,7 @@ public class DocumentManagementService {
   public Mono<UrlLinksImportResult> importFromUrls(String storeId, List<String> urls, String importedBy) {
     return urlLinksImportService.importFromUrls(urls)
         .flatMap(result -> Mono.fromCallable(() -> {
-          if (!result.documents().isEmpty()) {
-            VectorStore store = vectorStoreRegistry.getStore(storeId);
-            store.add(result.documents());
-            documentRegistry.register(storeId, result.documents());
-          }
+          addAndRegister(storeId, result.documents());
           importRecordRepository.save(new DocumentImportRecord(
               UUID.randomUUID().toString(),
               "URL Links (" + urls.size() + " link(s))",
@@ -274,16 +251,41 @@ public class DocumentManagementService {
 
   public Mono<List<DocumentEntry>> deleteDocuments(String storeId, List<String> ids) {
     return Mono.fromCallable(() -> {
-      VectorStore store = vectorStoreRegistry.getStore(storeId);
-      store.delete(ids);
-      documentRegistry.remove(storeId, ids);
+      removeAndUnregister(storeId, ids);
       return documentRegistry.getDocuments(storeId);
     }).subscribeOn(Schedulers.boundedElastic());
   }
 
+  /** Used by the admin search panel (via {@link io.tonyblack10.aiplayground.rag.web.RagManagementController}). */
   public Mono<List<Document>> semanticSearch(
       String storeId, String query, int topK, double similarityThreshold, String filterExpression) {
     return agenticRetrievalPipeline.retrieve(storeId, query, topK, similarityThreshold, filterExpression);
+  }
+
+  /** Used by the {@code searchRagDocuments} MCP tool, with its own cost-aware retrieval profile. */
+  public Mono<List<Document>> semanticSearch(
+      RetrievalProfile profile, String storeId, String query, int topK,
+      double similarityThreshold, String filterExpression) {
+    return agenticRetrievalPipeline.retrieve(profile, storeId, query, topK, similarityThreshold, filterExpression);
+  }
+
+  /** Adds documents to the store and the registry, and drops any cached MCP results for it. No-op when {@code docs} is empty. */
+  private void addAndRegister(String storeId, List<Document> docs) {
+    if (docs.isEmpty()) {
+      return;
+    }
+    VectorStore store = vectorStoreRegistry.getStore(storeId);
+    store.add(docs);
+    documentRegistry.register(storeId, docs);
+    agenticRetrievalPipeline.invalidateStoreCache(storeId);
+  }
+
+  /** Removes documents from the store and the registry, and drops any cached MCP results for it. */
+  private void removeAndUnregister(String storeId, List<String> ids) {
+    VectorStore store = vectorStoreRegistry.getStore(storeId);
+    store.delete(ids);
+    documentRegistry.remove(storeId, ids);
+    agenticRetrievalPipeline.invalidateStoreCache(storeId);
   }
 
   private String extractRepoName(String repoUrl) {

@@ -2,9 +2,13 @@ package io.tonyblack10.aiplayground.rag.mcp;
 
 import io.tonyblack10.aiplayground.chat.service.tools.UserToolContext;
 import io.tonyblack10.aiplayground.config.mcp.McpTransportHeaders;
+import io.tonyblack10.aiplayground.config.rag.AgenticRetrievalProperties;
 import io.tonyblack10.aiplayground.rag.model.DocumentEntry;
+import io.tonyblack10.aiplayground.rag.retrieval.RetrievalProfile;
 import io.tonyblack10.aiplayground.rag.service.DocumentManagementService;
 import io.tonyblack10.aiplayground.rag.service.VectorStoreRegistry;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -27,24 +31,32 @@ public class RagSearchMcpTools {
   private static final String VECTOR_STORE_SUFFIX = "VectorStore";
 
   private final DocumentManagementService documentManagementService;
+  private final AgenticRetrievalProperties agenticRetrievalProperties;
 
   public RagSearchMcpTools(
       DocumentManagementService documentManagementService,
-      VectorStoreRegistry vectorStoreRegistry) {
+      VectorStoreRegistry vectorStoreRegistry,
+      AgenticRetrievalProperties agenticRetrievalProperties) {
     this.documentManagementService = documentManagementService;
+    this.agenticRetrievalProperties = agenticRetrievalProperties;
   }
 
   @Tool(description = "Search for RAG documents using semantic similarity in the vector store selected via the '"
-      + VECTOR_STORE_HEADER + "' HTTP header. Returns matching document chunks with content and metadata.")
+      + VECTOR_STORE_HEADER + "' HTTP header. Write a specific, self-contained query (this search does not see "
+      + "the conversation history) - results below the similarity threshold are already filtered out, and each "
+      + "result's content/metadata may be trimmed to keep the response compact.")
   public List<SearchResult> searchRagDocuments(
       @ToolParam(description = "Natural language query to find semantically similar documents") String query,
       @ToolParam(required = false, description = "Maximum number of results to return (1-20, default 5)") Integer topK,
-      @ToolParam(required = false, description = "Minimum similarity score from 0.0 to 1.0 (default 0.0)") Double similarityThreshold,
+      @ToolParam(required = false,
+          description = "Minimum similarity score from 0.0 to 1.0 (default: app.rag.agentic.profiles.mcp.default-similarity-threshold)")
+          Double similarityThreshold,
       @ToolParam(required = false, description = "Optional metadata filter expression (e.g. \"source == 'readme.md'\")") String filterExpression,
       ToolContext toolContext
   ) {
+    var mcpProps = agenticRetrievalProperties.getProfiles().getMcp();
     int k = topK != null ? Math.clamp(topK, 1, 20) : 5;
-    double threshold = similarityThreshold != null ? similarityThreshold : 0.0;
+    double threshold = similarityThreshold != null ? similarityThreshold : mcpProps.getDefaultSimilarityThreshold();
     String storeId = resolveStoreId(toolContext);
 
     var userCtx = (UserToolContext) toolContext.getContext().get(UserToolContext.TOOL_CONTEXT_KEY);
@@ -55,9 +67,31 @@ public class RagSearchMcpTools {
       log.info("MCP tool invoked: searchRagDocuments | store='{}' query='{}'", storeId, query);
     }
 
-    return documentManagementService.semanticSearch(storeId, query, k, threshold, filterExpression)
-        .map(docs -> docs.stream().map(SearchResult::from).toList())
+    List<Document> documents = documentManagementService
+        .semanticSearch(RetrievalProfile.MCP, storeId, query, k, threshold, filterExpression)
         .block();
+    return trimToBudget(documents, mcpProps);
+  }
+
+  /**
+   * Converts to {@link SearchResult}, keeping only the configured metadata keys and truncating
+   * each result's content, then drops the lowest-scored trailing results until the whole
+   * response fits {@code maxTotalChars} — the calling agent pays for this response in its own
+   * context window.
+   */
+  private List<SearchResult> trimToBudget(List<Document> documents, AgenticRetrievalProperties.Profiles.Mcp mcpProps) {
+    List<SearchResult> results = new ArrayList<>();
+    int totalChars = 0;
+    for (Document document : documents) {
+      SearchResult result = SearchResult.from(document, mcpProps.getMaxContentChars(), mcpProps.getMetadataKeys());
+      int resultChars = result.content() != null ? result.content().length() : 0;
+      if (!results.isEmpty() && totalChars + resultChars > mcpProps.getMaxTotalChars()) {
+        break;
+      }
+      results.add(result);
+      totalChars += resultChars;
+    }
+    return results;
   }
 
   /** Combines the '{@value #VECTOR_STORE_HEADER}' header value with the '{@value #VECTOR_STORE_SUFFIX}' suffix. */
@@ -74,8 +108,20 @@ public class RagSearchMcpTools {
   public record SearchResult(String id, String content, Map<String, Object> metadata,
                              Double score) {
 
-    static SearchResult from(Document doc) {
-      return new SearchResult(doc.getId(), doc.getText(), doc.getMetadata(), doc.getScore());
+    static SearchResult from(Document doc, int maxContentChars, List<String> metadataKeys) {
+      String content = doc.getText();
+      if (content != null && content.length() > maxContentChars) {
+        content = content.substring(0, maxContentChars);
+      }
+      Map<String, Object> metadata = new LinkedHashMap<>();
+      for (String key : metadataKeys) {
+        Object value = doc.getMetadata().get(key);
+        if (value != null) {
+          metadata.put(key, value);
+        }
+      }
+      Double score = doc.getScore() != null ? Math.round(doc.getScore() * 100.0) / 100.0 : null;
+      return new SearchResult(doc.getId(), content, metadata, score);
     }
   }
 

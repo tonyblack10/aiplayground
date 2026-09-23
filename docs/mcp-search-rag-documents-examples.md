@@ -11,7 +11,7 @@ assume the target vector store is selected via a **`vectorStoreName` tool parame
 | `vectorStoreName`      | yes      | Vector store to search: `simple`, `pgvector`, or `redis`                     |
 | `query`                | yes      | Natural language query to find semantically similar documents               |
 | `topK`                 | no       | Maximum number of results to return (1-20, default 5)                       |
-| `similarityThreshold`  | no       | Minimum similarity score from 0.0 to 1.0 (default 0.0)                      |
+| `similarityThreshold`  | no       | Minimum similarity score from 0.0 to 1.0 (default: `app.rag.agentic.profiles.mcp.default-similarity-threshold`, 0.5) |
 | `filterExpression`     | no       | Metadata filter expression (e.g. `source == 'readme.md'`)                   |
 
 ---
