@@ -76,12 +76,6 @@
 			<artifactId>spring-ai-starter-vector-store-redis</artifactId>
 		</dependency>
 		<dependency>
-			<!-- Agentic RAG MCP-profile result cache (AgenticRetrievalPipeline); version managed by spring-boot-dependencies -->
-			<groupId>com.github.ben-manes.caffeine</groupId>
-			<artifactId>caffeine</artifactId>
-		</dependency>
-
-		<dependency>
 			<groupId>org.eclipse.jgit</groupId>
 			<artifactId>org.eclipse.jgit</artifactId>
 			<version>7.1.0.202411261347-r</version>

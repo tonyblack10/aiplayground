@@ -207,16 +207,16 @@ public class AgenticRetrievalProperties {
   }
 
   /**
-   * In-memory cache (Caffeine) for the {@link io.tonyblack10.aiplayground.rag.retrieval.RetrievalProfile#MCP}
-   * profile: avoids repeating rewrite/expansion LLM calls and vector-store searches for a query
-   * an agent has already asked (common inside a single tool-calling loop). Keyed per store and
-   * invalidated whenever that store's documents change.
+   * Redis-backed cache (see {@code RedisMcpResultCache}, reusing the app's own Redis connection)
+   * for the {@link io.tonyblack10.aiplayground.rag.retrieval.RetrievalProfile#MCP} profile:
+   * avoids repeating rewrite/expansion LLM calls and vector-store searches for a query an agent
+   * has already asked (common inside a single tool-calling loop). Keyed per store and invalidated
+   * whenever that store's documents change.
    */
   public static class Cache {
 
     private boolean enabled = true;
     private int ttlSeconds = 600;
-    private int maxSize = 500;
 
     public boolean isEnabled() {
       return enabled;
@@ -232,14 +232,6 @@ public class AgenticRetrievalProperties {
 
     public void setTtlSeconds(int ttlSeconds) {
       this.ttlSeconds = ttlSeconds;
-    }
-
-    public int getMaxSize() {
-      return maxSize;
-    }
-
-    public void setMaxSize(int maxSize) {
-      this.maxSize = maxSize;
     }
   }
 

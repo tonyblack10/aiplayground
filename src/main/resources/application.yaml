@@ -84,11 +84,10 @@ app:
         rewrite-expand-max-tokens: 256
         rerank-max-tokens: 512
       cache:
-        enabled: true          # in-memory (Caffeine) cache of MCP search results, keyed by store+query+params;
-                                # avoids repeating LLM calls and vector-store searches for a query an agent loop
-                                # has already asked
+        enabled: true          # Redis-backed cache (the app's own Redis connection) of MCP search results,
+                                # keyed by store+query+params; avoids repeating LLM calls and vector-store
+                                # searches for a query an agent loop has already asked
         ttl-seconds: 600
-        max-size: 500
       profiles:
         mcp:                   # applied only to the searchRagDocuments MCP tool - the caller there is itself an
                                 # LLM agent, so this profile is adaptive (skip LLM stages when a plain similarity

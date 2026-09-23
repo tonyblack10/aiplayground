@@ -1,13 +1,10 @@
 package io.tonyblack10.aiplayground.rag.retrieval;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.tonyblack10.aiplayground.config.rag.AgenticRetrievalProperties;
 import io.tonyblack10.aiplayground.rag.retrieval.postprocess.ContentHashDedupPostProcessor;
 import io.tonyblack10.aiplayground.rag.retrieval.postprocess.LlmRelevanceFilterPostProcessor;
 import io.tonyblack10.aiplayground.rag.service.VectorStoreRegistry;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,10 +52,10 @@ import reactor.core.scheduler.Schedulers;
  * accepts a {@link RetrievalProfile}. The {@link RetrievalProfile#MCP} profile, used only by
  * {@code searchRagDocuments}, adds an adaptive gate that skips the LLM-backed stages when a
  * plain similarity search against the caller's own query already looks confident, and caches
- * results per store — since that caller is itself an LLM agent that already writes focused
- * queries and may invoke the tool repeatedly inside its own reasoning loop. The chat flow
- * ({@link #buildAdvisor}) and the admin search panel keep the original, always-run-what's-
- * enabled behavior.
+ * results per store in Redis (see {@link RedisMcpResultCache}) — since that caller is itself an
+ * LLM agent that already writes focused queries and may invoke the tool repeatedly inside its
+ * own reasoning loop. The chat flow ({@link #buildAdvisor}) and the admin search panel keep the
+ * original, always-run-what's-enabled behavior.
  */
 @Service
 public class AgenticRetrievalPipeline {
@@ -74,10 +71,8 @@ public class AgenticRetrievalPipeline {
   private final ContentHashDedupPostProcessor dedupPostProcessor;
   private final Optional<LlmRelevanceFilterPostProcessor> rerankPostProcessor;
   private final MeterRegistry meterRegistry;
+  private final RedisMcpResultCache mcpResultCache;
   private final FilterExpressionTextParser filterExpressionParser = new FilterExpressionTextParser();
-
-  /** Result cache for {@link RetrievalProfile#MCP}, keyed by store + normalized query + search params. */
-  private final Cache<String, List<Document>> mcpResultCache;
 
   public AgenticRetrievalPipeline(
       VectorStoreRegistry vectorStoreRegistry,
@@ -88,7 +83,8 @@ public class AgenticRetrievalPipeline {
       ConcatenationDocumentJoiner documentJoiner,
       ContentHashDedupPostProcessor dedupPostProcessor,
       Optional<LlmRelevanceFilterPostProcessor> rerankPostProcessor,
-      MeterRegistry meterRegistry) {
+      MeterRegistry meterRegistry,
+      RedisMcpResultCache mcpResultCache) {
     this.vectorStoreRegistry = vectorStoreRegistry;
     this.properties = properties;
     this.rewriteQueryTransformer = rewriteQueryTransformer;
@@ -98,10 +94,7 @@ public class AgenticRetrievalPipeline {
     this.dedupPostProcessor = dedupPostProcessor;
     this.rerankPostProcessor = rerankPostProcessor;
     this.meterRegistry = meterRegistry;
-    this.mcpResultCache = Caffeine.newBuilder()
-        .maximumSize(properties.getCache().getMaxSize())
-        .expireAfterWrite(Duration.ofSeconds(properties.getCache().getTtlSeconds()))
-        .build();
+    this.mcpResultCache = mcpResultCache;
   }
 
   /** Used by {@code DocumentManagementService.semanticSearch} for the admin search panel. */
@@ -121,8 +114,7 @@ public class AgenticRetrievalPipeline {
 
   /** Drops all cached {@link RetrievalProfile#MCP} results for a store; call after it's mutated. */
   public void invalidateStoreCache(String storeId) {
-    String prefix = storeId + "::";
-    mcpResultCache.asMap().keySet().removeIf(key -> key.startsWith(prefix));
+    mcpResultCache.invalidateStore(storeId);
   }
 
   private List<Document> retrieveBlocking(
@@ -171,10 +163,10 @@ public class AgenticRetrievalPipeline {
         : null;
 
     if (cacheEnabled) {
-      List<Document> cached = mcpResultCache.getIfPresent(cacheKey);
-      if (cached != null) {
+      Optional<List<Document>> cached = mcpResultCache.get(cacheKey);
+      if (cached.isPresent()) {
         recordCache(true);
-        return cached;
+        return cached.get();
       }
       recordCache(false);
     }

@@ -2,6 +2,9 @@ package io.tonyblack10.aiplayground.rag.retrieval;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -14,8 +17,11 @@ import io.tonyblack10.aiplayground.config.rag.AgenticRetrievalProperties;
 import io.tonyblack10.aiplayground.rag.retrieval.postprocess.ContentHashDedupPostProcessor;
 import io.tonyblack10.aiplayground.rag.retrieval.postprocess.LlmRelevanceFilterPostProcessor;
 import io.tonyblack10.aiplayground.rag.service.VectorStoreRegistry;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.Query;
@@ -31,6 +37,24 @@ class AgenticRetrievalPipelineTest {
   private final VectorStore vectorStore = mock(VectorStore.class);
   private final ContentHashDedupPostProcessor dedupPostProcessor = new ContentHashDedupPostProcessor(300);
   private final MeterRegistry meterRegistry = new SimpleMeterRegistry();
+
+  /** Mocked {@link RedisMcpResultCache}, backed by a plain map so cache behavior across repeated
+   * {@code retrieve()} calls is realistic without needing an actual Redis connection in this test. */
+  private final RedisMcpResultCache mcpResultCache = mock(RedisMcpResultCache.class);
+  private final Map<String, List<Document>> fakeRedisStore = new HashMap<>();
+
+  @BeforeEach
+  void wireFakeRedisCache() {
+    when(mcpResultCache.get(anyString()))
+        .thenAnswer(inv -> Optional.ofNullable(fakeRedisStore.get((String) inv.getArgument(0))));
+    doAnswer(inv -> fakeRedisStore.put(inv.getArgument(0), inv.getArgument(1)))
+        .when(mcpResultCache).put(anyString(), anyList());
+    doAnswer(inv -> {
+      String prefix = ((String) inv.getArgument(0)) + "::";
+      fakeRedisStore.keySet().removeIf(key -> key.startsWith(prefix));
+      return null;
+    }).when(mcpResultCache).invalidateStore(anyString());
+  }
 
   private AgenticRetrievalPipeline pipeline(
       AgenticRetrievalProperties properties,
@@ -48,7 +72,7 @@ class AgenticRetrievalPipelineTest {
       Optional<LlmRelevanceFilterPostProcessor> rerank) {
     return new AgenticRetrievalPipeline(
         vectorStoreRegistry, properties, rewrite, multiQuery, mergedExpander,
-        new ConcatenationDocumentJoiner(), dedupPostProcessor, rerank, meterRegistry);
+        new ConcatenationDocumentJoiner(), dedupPostProcessor, rerank, meterRegistry, mcpResultCache);
   }
 
   @Test

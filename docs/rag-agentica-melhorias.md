@@ -148,7 +148,7 @@ Quem chama essa ferramenta é **outro agente de IA**, não uma pessoa: ele já c
 
 **Resposta enxuta** — como quem lê a resposta é outro modelo, ela é limitada por: um score mínimo padrão mais alto (`default-similarity-threshold`, 0.5, em vez de aceitar qualquer resultado), um limite de caracteres por trecho e para a resposta inteira (`max-content-chars` / `max-total-chars`), e uma lista fixa de metadados devolvidos (`metadata-keys`) em vez de todos os metadados do documento.
 
-**Cache** — como o mesmo agente pode repetir a mesma pergunta dentro do próprio loop, o resultado final de cada busca (por store + pergunta + parâmetros) fica em cache por um tempo curto (`app.rag.agentic.cache`, 10 minutos por padrão). O cache de uma base é limpo automaticamente sempre que documentos são importados ou removidos dela.
+**Cache** — como o mesmo agente pode repetir a mesma pergunta dentro do próprio loop, o resultado final de cada busca (por store + pergunta + parâmetros) fica em cache por um tempo curto (`app.rag.agentic.cache`, 10 minutos por padrão). O cache usa o **próprio Redis já configurado na aplicação** (a mesma conexão usada pela memória de conversa do chat), não um cache em memória local — então sobrevive a reinícios da aplicação e, com mais de uma instância rodando, é compartilhado entre elas. Uma falha no Redis nunca trava a busca: o cache é ignorado nesse caso e a busca segue normalmente. O cache de uma base é limpo automaticamente sempre que documentos são importados ou removidos dela.
 
 O chat da aplicação e o painel de busca do admin **não usam** esse perfil — continuam com o comportamento padrão descrito nas seções anteriores.
 
