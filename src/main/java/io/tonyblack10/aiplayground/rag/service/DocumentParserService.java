@@ -61,7 +61,15 @@ public class DocumentParserService {
   }
 
   private List<Document> parseMd(ByteArrayResource resource) {
-    return new MarkdownDocumentReader(resource, MarkdownDocumentReaderConfig.defaultConfig()).get();
+    // includeCodeBlock/includeBlockquote must be true: MarkdownDocumentReader's visitor resets its
+    // current Document.Builder (discarding the section's "title"/"category" metadata already set by
+    // the preceding heading) as soon as it hits a blockquote or fenced code block under the default
+    // config — common right after a heading, e.g. "## Section\n\n> example\n\n```json\n...\n```".
+    MarkdownDocumentReaderConfig config = MarkdownDocumentReaderConfig.builder()
+        .withIncludeCodeBlock(true)
+        .withIncludeBlockquote(true)
+        .build();
+    return new MarkdownDocumentReader(resource, config).get();
   }
 
   private List<Document> parseTxt(ByteArrayResource resource, String filename) {

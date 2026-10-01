@@ -20,6 +20,10 @@ spring:
   autoconfigure:
     exclude:
       - org.springframework.ai.vectorstore.pgvector.autoconfigure.PgVectorStoreAutoConfiguration
+      # Redis vector store is configured manually in RedisVectorStoreConfig (raw Jedis RedisClient,
+      # shared with RedisChatMemory), not via Spring Data's JedisConnectionFactory - without this
+      # exclusion, this autoconfiguration fails startup looking for that bean.
+      - org.springframework.ai.vectorstore.redis.autoconfigure.RedisVectorStoreAutoConfiguration
       - org.springframework.ai.mcp.server.common.autoconfigure.McpServerStatelessAutoConfiguration
       - org.springframework.ai.mcp.server.common.autoconfigure.StatelessToolCallbackConverterAutoConfiguration
   webflux:
@@ -128,7 +132,7 @@ app:
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
     issuer: ${JWT_ISSUER:aiplayground}
   github:
-    token: ${GITHUB_TOKEN}
+    token: ${GITHUB_TOKEN:}
     clone-dir: /tmp/github-clones
     webhooks:
       # Example: monitor the docs/ folder of a repo on the main branch.

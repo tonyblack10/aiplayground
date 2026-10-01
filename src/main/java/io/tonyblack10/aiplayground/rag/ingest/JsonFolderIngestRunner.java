@@ -35,7 +35,7 @@ import org.springframework.util.StringUtils;
  * see {@link JsonDocumentPayload}. This runs once at startup, outside the reactive request
  * pipeline, so plain blocking file I/O is used here rather than scheduling on boundedElastic.
  */
-@Component
+//@Component
 public class JsonFolderIngestRunner implements CommandLineRunner {
 
   private static final Logger log = LoggerFactory.getLogger(JsonFolderIngestRunner.class);

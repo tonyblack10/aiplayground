@@ -68,7 +68,7 @@ import org.springframework.util.StringUtils;
  * elapsed time, files/chunks/tokens processed and a description of the metadata schema
  * (with real examples and example searches) for the target vector store.
  */
-@Component
+//@Component
 public class MarkdownFolderIngestRunner implements CommandLineRunner {
 
   private static final Logger log = LoggerFactory.getLogger(MarkdownFolderIngestRunner.class);

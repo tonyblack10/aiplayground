@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.tonyblack10.aiplayground.config.rag.AgenticRetrievalProperties;
+import io.tonyblack10.aiplayground.rag.filter.ValidatedFilter;
 import io.tonyblack10.aiplayground.rag.retrieval.postprocess.ContentHashDedupPostProcessor;
 import io.tonyblack10.aiplayground.rag.retrieval.postprocess.LlmRelevanceFilterPostProcessor;
 import io.tonyblack10.aiplayground.rag.service.VectorStoreRegistry;
@@ -30,6 +31,8 @@ import org.springframework.ai.rag.preretrieval.query.transformation.QueryTransfo
 import org.springframework.ai.rag.retrieval.join.ConcatenationDocumentJoiner;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.Filter;
+import org.springframework.ai.vectorstore.filter.FilterExpressionTextParser;
 
 class AgenticRetrievalPipelineTest {
 
@@ -122,7 +125,9 @@ class AgenticRetrievalPipelineTest {
     AgenticRetrievalProperties properties = new AgenticRetrievalProperties();
     AgenticRetrievalPipeline pipeline = pipeline(properties, Optional.empty(), Optional.empty(), Optional.empty());
 
-    pipeline.retrieve("simpleVectorStore", "query", 5, 0.0, "source == 'readme.md'").block();
+    Filter.Expression expression = new FilterExpressionTextParser().parse("source == 'readme.md'");
+    ValidatedFilter filter = new ValidatedFilter(expression, "source == 'readme.md'");
+    pipeline.retrieve("simpleVectorStore", "query", 5, 0.0, filter).block();
 
     org.mockito.ArgumentCaptor<SearchRequest> captor = org.mockito.ArgumentCaptor.forClass(SearchRequest.class);
     verify(vectorStore).similaritySearch(captor.capture());

@@ -2,6 +2,7 @@ package io.tonyblack10.aiplayground.rag.retrieval;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.tonyblack10.aiplayground.config.rag.AgenticRetrievalProperties;
+import io.tonyblack10.aiplayground.rag.filter.ValidatedFilter;
 import io.tonyblack10.aiplayground.rag.retrieval.postprocess.ContentHashDedupPostProcessor;
 import io.tonyblack10.aiplayground.rag.retrieval.postprocess.LlmRelevanceFilterPostProcessor;
 import io.tonyblack10.aiplayground.rag.service.VectorStoreRegistry;
@@ -29,9 +30,9 @@ import org.springframework.ai.rag.retrieval.join.ConcatenationDocumentJoiner;
 import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.vectorstore.VectorStore;
-import org.springframework.ai.vectorstore.filter.FilterExpressionTextParser;
+import org.springframework.ai.vectorstore.filter.Filter;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -45,7 +46,7 @@ import reactor.core.scheduler.Schedulers;
  * <p>{@link VectorStoreDocumentRetriever}, {@link RetrievalAugmentationAdvisor}, and
  * {@link Query} are cheap allocation-only objects with no I/O at construction, so they're
  * built fresh per call to carry the per-request {@code storeId}/{@code topK}/
- * {@code similarityThreshold}/{@code filterExpression}. Only the LLM-backed stages
+ * {@code similarityThreshold}/{@link ValidatedFilter}. Only the LLM-backed stages
  * (query rewrite, multi-query expansion, rerank) are kept as startup singletons.
  *
  * <p>{@link #retrieve(RetrievalProfile, String, String, int, double, String)} additionally
@@ -72,7 +73,6 @@ public class AgenticRetrievalPipeline {
   private final Optional<LlmRelevanceFilterPostProcessor> rerankPostProcessor;
   private final MeterRegistry meterRegistry;
   private final RedisMcpResultCache mcpResultCache;
-  private final FilterExpressionTextParser filterExpressionParser = new FilterExpressionTextParser();
 
   public AgenticRetrievalPipeline(
       VectorStoreRegistry vectorStoreRegistry,
@@ -99,16 +99,16 @@ public class AgenticRetrievalPipeline {
 
   /** Used by {@code DocumentManagementService.semanticSearch} for the admin search panel. */
   public Mono<List<Document>> retrieve(
-      String storeId, String queryText, int topK, double similarityThreshold, String filterExpression) {
-    return retrieve(RetrievalProfile.DEFAULT, storeId, queryText, topK, similarityThreshold, filterExpression);
+      String storeId, String queryText, int topK, double similarityThreshold, ValidatedFilter filter) {
+    return retrieve(RetrievalProfile.DEFAULT, storeId, queryText, topK, similarityThreshold, filter);
   }
 
   /** Used by {@code DocumentManagementService.semanticSearch}, on behalf of a specific caller profile. */
   public Mono<List<Document>> retrieve(
       RetrievalProfile profile, String storeId, String queryText, int topK,
-      double similarityThreshold, String filterExpression) {
+      double similarityThreshold, ValidatedFilter filter) {
     return Mono
-        .fromCallable(() -> retrieveBlocking(profile, storeId, queryText, topK, similarityThreshold, filterExpression))
+        .fromCallable(() -> retrieveBlocking(profile, storeId, queryText, topK, similarityThreshold, filter))
         .subscribeOn(Schedulers.boundedElastic());
   }
 
@@ -119,13 +119,15 @@ public class AgenticRetrievalPipeline {
 
   private List<Document> retrieveBlocking(
       RetrievalProfile profile, String storeId, String queryText, int topK,
-      double similarityThreshold, String filterExpression) {
+      double similarityThreshold, ValidatedFilter filter) {
+    log.debug("Retrieval start: profile={} storeId={} topK={} similarityThreshold={} filter={} query='{}'",
+        profile, storeId, topK, similarityThreshold, filter == null ? null : filter.canonical(), queryText);
     VectorStore store = vectorStoreRegistry.getStore(storeId);
-    DocumentRetriever retriever = buildRetriever(store, topK, similarityThreshold, filterExpression);
+    DocumentRetriever retriever = buildRetriever(store, topK, similarityThreshold, filter);
     Query original = new Query(queryText);
 
     if (profile == RetrievalProfile.MCP) {
-      return retrieveMcpProfile(storeId, retriever, original, topK, similarityThreshold, filterExpression);
+      return retrieveMcpProfile(storeId, retriever, original, topK, similarityThreshold, filter);
     }
     return retrieveDefaultProfile(retriever, original, topK);
   }
@@ -133,19 +135,35 @@ public class AgenticRetrievalPipeline {
   /** Original, always-run-what's-enabled behavior: used by the admin search panel and chat's {@link #buildAdvisor}. */
   private List<Document> retrieveDefaultProfile(DocumentRetriever retriever, Query original, int topK) {
     Query transformed = rewriteQueryTransformer.map(t -> t.transform(original)).orElse(original);
+    log.debug("Default profile: rewrite {} -> '{}'",
+        rewriteQueryTransformer.isPresent() ? "ran" : "skipped (no transformer configured)", transformed.text());
+
     List<Query> expanded = multiQueryExpander.map(e -> e.expand(transformed)).orElse(List.of(transformed));
+    log.debug("Default profile: expansion produced {} quer{}",
+        expanded.size(), expanded.size() == 1 ? "y" : "ies");
 
     Map<Query, List<List<Document>>> perQuery = new LinkedHashMap<>();
     for (Query query : expanded) {
-      perQuery.put(query, List.of(retriever.retrieve(query)));
+      List<Document> retrieved = retriever.retrieve(query);
+      log.debug("Default profile: retrieved {} document(s) for query '{}'", retrieved.size(), query.text());
+      perQuery.put(query, List.of(retrieved));
     }
     List<Document> joined = documentJoiner.join(perQuery);
+    log.debug("Default profile: joined into {} document(s)", joined.size());
 
     List<Document> deduped = properties.getDedup().isEnabled()
         ? dedupPostProcessor.process(original, joined)
         : joined;
+    if (properties.getDedup().isEnabled()) {
+      log.debug("Default profile: dedup {} -> {} document(s)", joined.size(), deduped.size());
+    }
     List<Document> reranked = rerankPostProcessor.map(r -> r.process(original, deduped)).orElse(deduped);
-    return limitToTopK(reranked, topK);
+    if (rerankPostProcessor.isPresent()) {
+      log.debug("Default profile: rerank {} -> {} document(s)", deduped.size(), reranked.size());
+    }
+    List<Document> result = limitToTopK(reranked, topK);
+    log.debug("Default profile: final result {} document(s) (topK={})", result.size(), topK);
+    return result;
   }
 
   /**
@@ -156,18 +174,21 @@ public class AgenticRetrievalPipeline {
    */
   private List<Document> retrieveMcpProfile(
       String storeId, DocumentRetriever retriever, Query original, int topK,
-      double similarityThreshold, String filterExpression) {
+      double similarityThreshold, ValidatedFilter filter) {
     boolean cacheEnabled = properties.getCache().isEnabled();
     String cacheKey = cacheEnabled
-        ? cacheKey(storeId, original.text(), topK, similarityThreshold, filterExpression)
+        ? cacheKey(storeId, original.text(), topK, similarityThreshold, filter)
         : null;
 
     if (cacheEnabled) {
       Optional<List<Document>> cached = mcpResultCache.get(cacheKey);
       if (cached.isPresent()) {
+        log.debug("MCP profile: cache hit for store='{}' key='{}' ({} document(s))",
+            storeId, cacheKey, cached.get().size());
         recordCache(true);
         return cached.get();
       }
+      log.debug("MCP profile: cache miss for store='{}' key='{}'", storeId, cacheKey);
       recordCache(false);
     }
 
@@ -175,6 +196,7 @@ public class AgenticRetrievalPipeline {
 
     if (cacheEnabled) {
       mcpResultCache.put(cacheKey, result);
+      log.debug("MCP profile: cached {} document(s) under key='{}'", result.size(), cacheKey);
     }
     return result;
   }
@@ -182,10 +204,15 @@ public class AgenticRetrievalPipeline {
   private List<Document> computeMcpResult(
       AgenticRetrievalProperties.Profiles.Mcp mcpProps, DocumentRetriever retriever, Query original, int topK) {
     List<Document> baseline = retriever.retrieve(original);
+    log.debug("MCP profile: baseline similarity search returned {} document(s) for '{}'",
+        baseline.size(), original.text());
     recordStage("retrieve", false);
 
     boolean confident = mcpProps.getAdaptive().isEnabled() && isConfident(baseline, mcpProps.getAdaptive());
     boolean canRewrite = !confident && mcpProps.isUseRewrite() && rewriteQueryTransformer.isPresent();
+    log.debug("MCP profile: adaptive gate confident={} (enabled={}) -> {}",
+        confident, mcpProps.getAdaptive().isEnabled(),
+        canRewrite ? "escalating to rewrite/expansion" : "using baseline as-is");
 
     List<Document> joined;
     if (!canRewrite) {
@@ -194,18 +221,27 @@ public class AgenticRetrievalPipeline {
       joined = baseline;
     } else {
       List<Query> alternates = buildAlternateQueries(mcpProps, original);
+      log.debug("MCP profile: rewrite/expansion produced {} alternate quer{}",
+          alternates.size(), alternates.size() == 1 ? "y" : "ies");
       recordStage("rewrite", false);
       recordStage("expand", alternates.size() <= 1);
       joined = joinWithBaseline(retriever, original, baseline, alternates);
+      log.debug("MCP profile: joined baseline + alternates into {} document(s)", joined.size());
     }
 
     List<Document> deduped = properties.getDedup().isEnabled()
         ? dedupPostProcessor.process(original, joined)
         : joined;
+    if (properties.getDedup().isEnabled()) {
+      log.debug("MCP profile: dedup {} -> {} document(s)", joined.size(), deduped.size());
+    }
 
     boolean rerankRan = mcpProps.isUseRerank() && rerankPostProcessor.isPresent();
     recordStage("rerank", !rerankRan);
     List<Document> reranked = rerankRan ? rerankPostProcessor.get().process(original, deduped) : deduped;
+    if (rerankRan) {
+      log.debug("MCP profile: rerank {} -> {} document(s)", deduped.size(), reranked.size());
+    }
 
     List<Document> result = limitToTopK(reranked, topK);
     log.debug("MCP retrieval: confident={} rewriteRan={} rerankRan={} baseline={} final={}",
@@ -254,13 +290,19 @@ public class AgenticRetrievalPipeline {
 
   /** One virtual thread per query: this is blocking I/O (embedding call + vector-store search). */
   private Map<Query, List<Document>> retrieveConcurrently(DocumentRetriever retriever, List<Query> queries) {
+    log.debug("Dispatching {} alternate quer{} concurrently (1 virtual thread each)",
+        queries.size(), queries.size() == 1 ? "y" : "ies");
     try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
       Map<Query, Future<List<Document>>> futures = new LinkedHashMap<>();
       for (Query query : queries) {
         futures.put(query, executor.submit(() -> retriever.retrieve(query)));
       }
       Map<Query, List<Document>> results = new LinkedHashMap<>();
-      futures.forEach((query, future) -> results.put(query, awaitRetrieval(future)));
+      futures.forEach((query, future) -> {
+        List<Document> retrieved = awaitRetrieval(future);
+        log.debug("Concurrent retrieval: {} document(s) for query '{}'", retrieved.size(), query.text());
+        results.put(query, retrieved);
+      });
       return results;
     }
   }
@@ -281,10 +323,10 @@ public class AgenticRetrievalPipeline {
   }
 
   private String cacheKey(
-      String storeId, String queryText, int topK, double similarityThreshold, String filterExpression) {
+      String storeId, String queryText, int topK, double similarityThreshold, ValidatedFilter filter) {
     String normalizedQuery = queryText.strip().toLowerCase(Locale.ROOT);
     return storeId + "::" + normalizedQuery + "::" + topK + "::" + similarityThreshold + "::"
-        + (filterExpression == null ? "" : filterExpression);
+        + (filter == null ? "" : filter.canonical());
   }
 
   private void recordStage(String stage, boolean skipped) {
@@ -297,9 +339,11 @@ public class AgenticRetrievalPipeline {
 
   /** Used by {@code ChatService} to build a per-request RAG advisor for the chat flow. */
   public RetrievalAugmentationAdvisor buildAdvisor(
-      String storeId, int topK, double similarityThreshold, String filterExpression) {
+      String storeId, int topK, double similarityThreshold, ValidatedFilter filter) {
+    log.debug("Building chat RAG advisor: storeId={} topK={} similarityThreshold={} filter={}",
+        storeId, topK, similarityThreshold, filter == null ? null : filter.canonical());
     VectorStore store = vectorStoreRegistry.getStore(storeId);
-    DocumentRetriever retriever = buildRetriever(store, topK, similarityThreshold, filterExpression);
+    DocumentRetriever retriever = buildRetriever(store, topK, similarityThreshold, filter);
 
     RetrievalAugmentationAdvisor.Builder builder = RetrievalAugmentationAdvisor.builder()
         .documentRetriever(retriever)
@@ -322,13 +366,13 @@ public class AgenticRetrievalPipeline {
   }
 
   private DocumentRetriever buildRetriever(
-      VectorStore store, int topK, double similarityThreshold, String filterExpression) {
+      VectorStore store, int topK, double similarityThreshold, ValidatedFilter filter) {
     VectorStoreDocumentRetriever.Builder builder = VectorStoreDocumentRetriever.builder()
         .vectorStore(store)
         .topK(topK)
         .similarityThreshold(similarityThreshold);
-    if (StringUtils.hasText(filterExpression)) {
-      builder.filterExpression(filterExpressionParser.parse(filterExpression));
+    if (filter != null && filter.expression() != null) {
+      builder.filterExpression(filter.expression());
     }
     return builder.build();
   }
