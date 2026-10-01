@@ -3,6 +3,7 @@ package io.tonyblack10.aiplayground.rag.mcp;
 import io.tonyblack10.aiplayground.chat.service.tools.UserToolContext;
 import io.tonyblack10.aiplayground.config.mcp.McpTransportHeaders;
 import io.tonyblack10.aiplayground.config.rag.AgenticRetrievalProperties;
+import io.tonyblack10.aiplayground.rag.filter.FilterSchema;
 import io.tonyblack10.aiplayground.rag.filter.SearchFilter;
 import io.tonyblack10.aiplayground.rag.filter.ValidatedFilter;
 import io.tonyblack10.aiplayground.rag.filter.VectorStoreFilterFactory;
@@ -48,7 +49,9 @@ public class RagSearchMcpTools {
   @Tool(description = "Search for RAG documents using semantic similarity in the vector store selected via the '"
       + VECTOR_STORE_HEADER + "' HTTP header. Write a specific, self-contained query (this search does not see "
       + "the conversation history) - results below the similarity threshold are already filtered out, and each "
-      + "result's content/metadata may be trimmed to keep the response compact.")
+      + "result's content/metadata may be trimmed to keep the response compact. Before passing 'filter', call the "
+      + "'describeRagFilterSchema' tool to learn which metadata fields this store supports and what operators "
+      + "apply to each.")
   public List<SearchResult> searchRagDocuments(
       @ToolParam(description = "Natural language query to find semantically similar documents") String query,
       @ToolParam(required = false, description = "Maximum number of results to return (1-20, default 5)") Integer topK,
@@ -57,7 +60,7 @@ public class RagSearchMcpTools {
           Double similarityThreshold,
       @ToolParam(required = false, description = "Optional metadata filter, e.g. "
           + "{\"conditions\":[{\"key\":\"source\",\"op\":\"EQ\",\"value\":\"readme.md\"}]}. "
-          + "Redis stores only accept their indexed metadata keys.") SearchFilter filter,
+          + "Call 'describeRagFilterSchema' first for this store's exact fields/operators.") SearchFilter filter,
       ToolContext toolContext
   ) {
     var mcpProps = agenticRetrievalProperties.getProfiles().getMcp();
@@ -80,6 +83,16 @@ public class RagSearchMcpTools {
         .semanticSearch(RetrievalProfile.MCP, storeId, query, k, threshold, validatedFilter)
         .block();
     return trimToBudget(documents, mcpProps);
+  }
+
+  @Tool(description = "Describes the metadata filter schema of the vector store selected via the '"
+      + VECTOR_STORE_HEADER + "' HTTP header: its filterable fields (or, for an open-schema store, the "
+      + "commonly populated ones), each field's value type, and the operators it supports. Call this before "
+      + "building a 'filter' for searchRagDocuments.")
+  public FilterSchema describeRagFilterSchema(ToolContext toolContext) {
+    String storeId = resolveStoreId(toolContext);
+    log.info("MCP tool invoked: describeRagFilterSchema | store='{}'", storeId);
+    return vectorStoreFilterFactory.describeSchema(storeId);
   }
 
   /**

@@ -2,7 +2,6 @@ package io.tonyblack10.aiplayground.rag.filter;
 
 import io.tonyblack10.aiplayground.rag.filter.SearchFilter.Condition;
 import io.tonyblack10.aiplayground.rag.filter.SearchFilter.Operator;
-import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -12,10 +11,6 @@ import java.util.Set;
  * the index ({@code app.rag.redis.stores[].metadata-fields}), each with type-specific operators.
  */
 public final class RedisStoreFilter extends ConditionFilter {
-
-  private static final Set<Operator> TAG_TEXT_OPERATORS = EnumSet.of(Operator.EQ, Operator.NE, Operator.IN, Operator.NIN);
-  private static final Set<Operator> NUMERIC_OPERATORS =
-      EnumSet.of(Operator.EQ, Operator.NE, Operator.GT, Operator.GTE, Operator.LT, Operator.LTE);
 
   /** Indexed metadata field name -> type (TAG, TEXT or NUMERIC). */
   private final Map<String, String> indexedFields;
@@ -32,14 +27,25 @@ public final class RedisStoreFilter extends ConditionFilter {
       throw new IllegalArgumentException("Metadata key '" + c.key() + "' is not indexed in this Redis store; "
           + (indexedFields.isEmpty() ? "it has no filterable fields" : "filterable keys: " + indexedFields.keySet()));
     }
-    boolean numeric = "NUMERIC".equals(type.toUpperCase(Locale.ROOT));
-    Set<Operator> allowed = numeric ? NUMERIC_OPERATORS : TAG_TEXT_OPERATORS;
+    Set<Operator> allowed = operatorsFor(type);
     if (!allowed.contains(c.op())) {
       throw new IllegalArgumentException(
           "Operator " + c.op() + " is not supported on Redis " + type + " field '" + c.key() + "'; use one of " + allowed);
     }
-    if (numeric && !(c.value() instanceof Number)) {
+    if (isNumeric(type) && !(c.value() instanceof Number)) {
       throw new IllegalArgumentException("Redis NUMERIC field '" + c.key() + "' requires a number");
     }
+  }
+
+  /**
+   * Operators RediSearch supports for an indexed field of the given type (TAG, TEXT or NUMERIC) —
+   * the single source of truth shared by {@link #validate} and the {@code describeRagFilterSchema} tool.
+   */
+  static Set<Operator> operatorsFor(String fieldType) {
+    return isNumeric(fieldType) ? SearchFilter.NUMERIC_OPERATORS : SearchFilter.STRING_OPERATORS;
+  }
+
+  private static boolean isNumeric(String fieldType) {
+    return "NUMERIC".equals(fieldType.toUpperCase(Locale.ROOT));
   }
 }
