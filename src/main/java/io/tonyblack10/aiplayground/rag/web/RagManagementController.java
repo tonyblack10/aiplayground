@@ -4,7 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tonyblack10.aiplayground.config.security.RagAuthorityHelper;
 import io.tonyblack10.aiplayground.config.security.RequiresRagAccess;
+import io.tonyblack10.aiplayground.rag.filter.SearchFilter;
 import io.tonyblack10.aiplayground.rag.filter.ValidatedFilter;
+import io.tonyblack10.aiplayground.rag.filter.VectorStoreFilterFactory;
 import io.tonyblack10.aiplayground.rag.model.ConfluenceImportResult;
 import io.tonyblack10.aiplayground.rag.model.RestoreStreamEvent;
 import io.tonyblack10.aiplayground.rag.model.UrlLinksImportResult;
@@ -47,17 +49,20 @@ public class RagManagementController {
   private final RagAuthorityHelper ragAuthorityHelper;
   private final RagRestoreService ragRestoreService;
   private final ObjectMapper objectMapper;
+  private final VectorStoreFilterFactory vectorStoreFilterFactory;
 
   public RagManagementController(DocumentManagementService managementService,
       VectorStoreRegistry storeRegistry,
       RagAuthorityHelper ragAuthorityHelper,
       RagRestoreService ragRestoreService,
-      ObjectMapper objectMapper) {
+      ObjectMapper objectMapper,
+      VectorStoreFilterFactory vectorStoreFilterFactory) {
     this.managementService = managementService;
     this.storeRegistry = storeRegistry;
     this.ragAuthorityHelper = ragAuthorityHelper;
     this.ragRestoreService = ragRestoreService;
     this.objectMapper = objectMapper;
+    this.vectorStoreFilterFactory = vectorStoreFilterFactory;
   }
 
   @PreAuthorize("@ragAuthorityHelper.hasAnyRagAccess(authentication)")
@@ -312,9 +317,9 @@ public class RagManagementController {
     }
     int topK = form.topK() != null ? form.topK() : 5;
     double similarityThreshold = form.similarityThreshold() != null ? form.similarityThreshold() : 0.0;
-    // Deferred so an invalid filter expression surfaces through onErrorResume below.
+    // Deferred so an invalid filter surfaces through onErrorResume below.
     return Mono.defer(() -> managementService.semanticSearch(
-            storeId, form.query(), topK, similarityThreshold, ValidatedFilter.parse(form.filterExpression())))
+            storeId, form.query(), topK, similarityThreshold, parseSearchFilter(storeId, form.filterJson())))
         .doOnNext(results -> {
           model.addAttribute("storeId", storeId);
           model.addAttribute("searchResults", results);
@@ -325,6 +330,20 @@ public class RagManagementController {
           model.addAttribute("errorMessage", "Search failed: " + e.getMessage());
           return Mono.just("rag/fragments/feedback :: feedback");
         });
+  }
+
+  /** Parses the search form's JSON-encoded {@link SearchFilter}, validating it against {@code storeId}'s capabilities. */
+  private ValidatedFilter parseSearchFilter(String storeId, String filterJson) {
+    if (filterJson == null || filterJson.isBlank()) {
+      return null;
+    }
+    SearchFilter filter;
+    try {
+      filter = objectMapper.readValue(filterJson, SearchFilter.class);
+    } catch (JsonProcessingException e) {
+      throw new IllegalArgumentException("Invalid filter: " + e.getMessage(), e);
+    }
+    return vectorStoreFilterFactory.create(storeId, filter).toValidatedFilter();
   }
 
   @RequiresRagAccess

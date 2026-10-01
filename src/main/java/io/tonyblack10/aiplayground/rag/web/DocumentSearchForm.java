@@ -19,6 +19,7 @@ public record DocumentSearchForm(
     @DecimalMax(value = "1.0", message = "O limiar de similaridade deve ser entre 0.0 e 1.0")
     Double similarityThreshold,
 
-    String filterExpression
+    /** JSON-encoded {@link io.tonyblack10.aiplayground.rag.filter.SearchFilter}, built by the search form's UI. */
+    String filterJson
 
 ) {}
