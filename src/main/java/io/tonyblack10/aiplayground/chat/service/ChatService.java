@@ -1,6 +1,7 @@
 package io.tonyblack10.aiplayground.chat.service;
 
 import io.tonyblack10.aiplayground.chat.service.tools.UserToolContext;
+import io.tonyblack10.aiplayground.rag.filter.ValidatedFilter;
 import io.tonyblack10.aiplayground.rag.retrieval.AgenticRetrievalPipeline;
 import java.util.ArrayList;
 import java.util.List;
@@ -57,7 +58,7 @@ public class ChatService {
       double threshold = ragSettings.similarityThreshold() != null
           ? ragSettings.similarityThreshold() : SearchRequest.SIMILARITY_THRESHOLD_ACCEPT_ALL;
       advisors.add(agenticRetrievalPipeline.buildAdvisor(
-          ragSettings.storeId(), topK, threshold, ragSettings.filterExpression()));
+          ragSettings.storeId(), topK, threshold, ValidatedFilter.parse(ragSettings.filterExpression())));
     }
 
     var userCtx = UserToolContext.from(authentication);

@@ -1,5 +1,6 @@
 package io.tonyblack10.aiplayground.rag.service;
 
+import io.tonyblack10.aiplayground.rag.filter.ValidatedFilter;
 import io.tonyblack10.aiplayground.rag.model.ConfluenceImportResult;
 import io.tonyblack10.aiplayground.rag.model.DocumentEntry;
 import io.tonyblack10.aiplayground.rag.model.DocumentImportRecord;
@@ -258,15 +259,15 @@ public class DocumentManagementService {
 
   /** Used by the admin search panel (via {@link io.tonyblack10.aiplayground.rag.web.RagManagementController}). */
   public Mono<List<Document>> semanticSearch(
-      String storeId, String query, int topK, double similarityThreshold, String filterExpression) {
-    return agenticRetrievalPipeline.retrieve(storeId, query, topK, similarityThreshold, filterExpression);
+      String storeId, String query, int topK, double similarityThreshold, ValidatedFilter filter) {
+    return agenticRetrievalPipeline.retrieve(storeId, query, topK, similarityThreshold, filter);
   }
 
   /** Used by the {@code searchRagDocuments} MCP tool, with its own cost-aware retrieval profile. */
   public Mono<List<Document>> semanticSearch(
       RetrievalProfile profile, String storeId, String query, int topK,
-      double similarityThreshold, String filterExpression) {
-    return agenticRetrievalPipeline.retrieve(profile, storeId, query, topK, similarityThreshold, filterExpression);
+      double similarityThreshold, ValidatedFilter filter) {
+    return agenticRetrievalPipeline.retrieve(profile, storeId, query, topK, similarityThreshold, filter);
   }
 
   /** Adds documents to the store and the registry, and drops any cached MCP results for it. No-op when {@code docs} is empty. */

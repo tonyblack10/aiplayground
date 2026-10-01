@@ -3,10 +3,12 @@ package io.tonyblack10.aiplayground.rag.mcp;
 import io.tonyblack10.aiplayground.chat.service.tools.UserToolContext;
 import io.tonyblack10.aiplayground.config.mcp.McpTransportHeaders;
 import io.tonyblack10.aiplayground.config.rag.AgenticRetrievalProperties;
+import io.tonyblack10.aiplayground.rag.filter.SearchFilter;
+import io.tonyblack10.aiplayground.rag.filter.ValidatedFilter;
+import io.tonyblack10.aiplayground.rag.filter.VectorStoreFilterFactory;
 import io.tonyblack10.aiplayground.rag.model.DocumentEntry;
 import io.tonyblack10.aiplayground.rag.retrieval.RetrievalProfile;
 import io.tonyblack10.aiplayground.rag.service.DocumentManagementService;
-import io.tonyblack10.aiplayground.rag.service.VectorStoreRegistry;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,13 +34,15 @@ public class RagSearchMcpTools {
 
   private final DocumentManagementService documentManagementService;
   private final AgenticRetrievalProperties agenticRetrievalProperties;
+  private final VectorStoreFilterFactory vectorStoreFilterFactory;
 
   public RagSearchMcpTools(
       DocumentManagementService documentManagementService,
-      VectorStoreRegistry vectorStoreRegistry,
-      AgenticRetrievalProperties agenticRetrievalProperties) {
+      AgenticRetrievalProperties agenticRetrievalProperties,
+      VectorStoreFilterFactory vectorStoreFilterFactory) {
     this.documentManagementService = documentManagementService;
     this.agenticRetrievalProperties = agenticRetrievalProperties;
+    this.vectorStoreFilterFactory = vectorStoreFilterFactory;
   }
 
   @Tool(description = "Search for RAG documents using semantic similarity in the vector store selected via the '"
@@ -51,13 +55,18 @@ public class RagSearchMcpTools {
       @ToolParam(required = false,
           description = "Minimum similarity score from 0.0 to 1.0 (default: app.rag.agentic.profiles.mcp.default-similarity-threshold)")
           Double similarityThreshold,
-      @ToolParam(required = false, description = "Optional metadata filter expression (e.g. \"source == 'readme.md'\")") String filterExpression,
+      @ToolParam(required = false, description = "Optional metadata filter, e.g. "
+          + "{\"conditions\":[{\"key\":\"source\",\"op\":\"EQ\",\"value\":\"readme.md\"}]}. "
+          + "Redis stores only accept their indexed metadata keys.") SearchFilter filter,
       ToolContext toolContext
   ) {
     var mcpProps = agenticRetrievalProperties.getProfiles().getMcp();
     int k = topK != null ? Math.clamp(topK, 1, 20) : 5;
     double threshold = similarityThreshold != null ? similarityThreshold : mcpProps.getDefaultSimilarityThreshold();
     String storeId = resolveStoreId(toolContext);
+    ValidatedFilter validatedFilter = filter != null
+        ? vectorStoreFilterFactory.create(storeId, filter).toValidatedFilter()
+        : null;
 
     var userCtx = (UserToolContext) toolContext.getContext().get(UserToolContext.TOOL_CONTEXT_KEY);
     if (userCtx != null) {
@@ -68,7 +77,7 @@ public class RagSearchMcpTools {
     }
 
     List<Document> documents = documentManagementService
-        .semanticSearch(RetrievalProfile.MCP, storeId, query, k, threshold, filterExpression)
+        .semanticSearch(RetrievalProfile.MCP, storeId, query, k, threshold, validatedFilter)
         .block();
     return trimToBudget(documents, mcpProps);
   }

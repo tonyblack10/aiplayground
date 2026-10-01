@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tonyblack10.aiplayground.config.security.RagAuthorityHelper;
 import io.tonyblack10.aiplayground.config.security.RequiresRagAccess;
+import io.tonyblack10.aiplayground.rag.filter.ValidatedFilter;
 import io.tonyblack10.aiplayground.rag.model.ConfluenceImportResult;
 import io.tonyblack10.aiplayground.rag.model.RestoreStreamEvent;
 import io.tonyblack10.aiplayground.rag.model.UrlLinksImportResult;
@@ -311,8 +312,9 @@ public class RagManagementController {
     }
     int topK = form.topK() != null ? form.topK() : 5;
     double similarityThreshold = form.similarityThreshold() != null ? form.similarityThreshold() : 0.0;
-    String filterExpression = form.filterExpression() != null ? form.filterExpression() : "";
-    return managementService.semanticSearch(storeId, form.query(), topK, similarityThreshold, filterExpression)
+    // Deferred so an invalid filter expression surfaces through onErrorResume below.
+    return Mono.defer(() -> managementService.semanticSearch(
+            storeId, form.query(), topK, similarityThreshold, ValidatedFilter.parse(form.filterExpression())))
         .doOnNext(results -> {
           model.addAttribute("storeId", storeId);
           model.addAttribute("searchResults", results);
