@@ -862,6 +862,16 @@ app.rag.agentic:
   rerank:        { enabled: false }
 ```
 
+Equivalente em `application.properties`:
+
+```properties
+app.rag.agentic.query-rewrite.enabled=true
+app.rag.agentic.multi-query.enabled=false
+app.rag.agentic.dedup.enabled=true
+app.rag.agentic.dedup.hash-prefix-chars=300
+app.rag.agentic.rerank.enabled=false
+```
+
 ### 10.2 Máxima qualidade
 
 Bases grandes/heterogêneas, perguntas abertas, quando a resposta certa importa mais que o custo.
@@ -875,6 +885,23 @@ app.rag.agentic:
   auxiliary:
     rerank-max-tokens: 1024     # mais candidatos para pontuar
   empty-context: { allow-empty: false }
+```
+
+Equivalente em `application.properties`:
+
+```properties
+app.rag.agentic.query-rewrite.enabled=true
+app.rag.agentic.multi-query.enabled=true
+app.rag.agentic.multi-query.count=3
+app.rag.agentic.multi-query.include-original=true
+app.rag.agentic.dedup.enabled=true
+app.rag.agentic.dedup.hash-prefix-chars=300
+app.rag.agentic.rerank.enabled=true
+app.rag.agentic.rerank.min-score=0.5
+app.rag.agentic.rerank.max-content-chars=800
+# mais candidatos para pontuar
+app.rag.agentic.auxiliary.rerank-max-tokens=1024
+app.rag.agentic.empty-context.allow-empty=false
 ```
 
 No chat, use `topK` entre 4 e 6 e limiar entre 0.4 e 0.5 (o rerank cuida da precisão).
@@ -891,6 +918,16 @@ app.rag.agentic:
   rerank:        { enabled: false }
 ```
 
+Equivalente em `application.properties`:
+
+```properties
+app.rag.agentic.query-rewrite.enabled=false
+app.rag.agentic.multi-query.enabled=false
+# gratuito, mantenha
+app.rag.agentic.dedup.enabled=true
+app.rag.agentic.rerank.enabled=false
+```
+
 Compense com um limiar de similaridade um pouco mais baixo (0.4) e um bom filtro de metadados.
 
 ### 10.4 Alta precisão, poucas alucinações (base de conhecimento oficial)
@@ -902,6 +939,17 @@ app.rag.agentic:
   dedup:         { enabled: true }
   rerank:        { enabled: true, min-score: 0.7 }
   empty-context: { allow-empty: false }
+```
+
+Equivalente em `application.properties`:
+
+```properties
+app.rag.agentic.query-rewrite.enabled=true
+app.rag.agentic.multi-query.enabled=false
+app.rag.agentic.dedup.enabled=true
+app.rag.agentic.rerank.enabled=true
+app.rag.agentic.rerank.min-score=0.7
+app.rag.agentic.empty-context.allow-empty=false
 ```
 
 ### 10.5 MCP para agentes de alto volume
@@ -918,6 +966,25 @@ app.rag.agentic:
       use-rerank: false
       adaptive: { enabled: true, confident-score: 0.75, min-hits: 1 }
       max-total-chars: 4000
+```
+
+Equivalente em `application.properties`:
+
+```properties
+app.rag.agentic.query-rewrite.enabled=true
+# disponível para o fallback
+app.rag.agentic.multi-query.enabled=true
+app.rag.agentic.multi-query.count=3
+app.rag.agentic.cache.enabled=true
+app.rag.agentic.cache.ttl-seconds=1800
+app.rag.agentic.profiles.mcp.use-rewrite=true
+# só roda quando o portão escala, e fundido em 1 chamada
+app.rag.agentic.profiles.mcp.use-multi-query=true
+app.rag.agentic.profiles.mcp.use-rerank=false
+app.rag.agentic.profiles.mcp.adaptive.enabled=true
+app.rag.agentic.profiles.mcp.adaptive.confident-score=0.75
+app.rag.agentic.profiles.mcp.adaptive.min-hits=1
+app.rag.agentic.profiles.mcp.max-total-chars=4000
 ```
 
 > Atenção: habilitar `multi-query.enabled` globalmente também liga multi-query no **chat** e no **painel admin**. Se quiser multi-query apenas no MCP, avalie o impacto nos outros pontos de entrada.
