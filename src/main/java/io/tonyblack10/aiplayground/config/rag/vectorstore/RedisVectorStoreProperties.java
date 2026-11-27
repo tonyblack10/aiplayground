@@ -2,6 +2,7 @@ package io.tonyblack10.aiplayground.config.rag.vectorstore;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.ai.vectorstore.redis.RedisVectorStore;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -26,7 +27,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *           index-name: custom-index
  *           prefix: "custom-prefix"
  *           vector-algorithm: HNSW
+ *           dimensions: 1536
  *           initialize-schema: true
+ *           metadata-fields:
+ *             - name: source
+ *               type: TAG
  * </pre>
  */
 @ConfigurationProperties(prefix = "app.rag.redis")
@@ -96,7 +101,13 @@ public class RedisVectorStoreProperties {
     private String prefix;
     private String contentFieldName;
     private String embeddingFieldName;
-    private String vectorAlgorithm = "HNSW";
+    private RedisVectorStore.Algorithm vectorAlgorithm = RedisVectorStore.Algorithm.HNSW;
+    /**
+     * Embedding width. Optional (Spring AI otherwise reads it from the existing index or the
+     * {@code EmbeddingModel}), but pinning it makes a vector of the wrong width fail on upsert instead
+     * of being written yet silently never indexed (only visible in {@code FT.INFO hash_indexing_failures}).
+     */
+    private Integer dimensions;
     private boolean initializeSchema = true;
     private List<MetadataFieldConfig> metadataFields = new ArrayList<>();
 
@@ -148,12 +159,20 @@ public class RedisVectorStoreProperties {
       this.embeddingFieldName = embeddingFieldName;
     }
 
-    public String getVectorAlgorithm() {
+    public RedisVectorStore.Algorithm getVectorAlgorithm() {
       return vectorAlgorithm;
     }
 
-    public void setVectorAlgorithm(String vectorAlgorithm) {
+    public void setVectorAlgorithm(RedisVectorStore.Algorithm vectorAlgorithm) {
       this.vectorAlgorithm = vectorAlgorithm;
+    }
+
+    public Integer getDimensions() {
+      return dimensions;
+    }
+
+    public void setDimensions(Integer dimensions) {
+      this.dimensions = dimensions;
     }
 
     public boolean isInitializeSchema() {
@@ -173,11 +192,20 @@ public class RedisVectorStoreProperties {
     }
   }
 
-  /** Configuration for a single metadata field to index for filtering (TEXT, TAG, or NUMERIC). */
+  /** RediSearch field types Spring AI's {@code RedisVectorStore} can index metadata as. */
+  public enum MetadataFieldType {
+    TAG, TEXT, NUMERIC
+  }
+
+  /**
+   * A metadata field to declare in the index. Redis stores every metadata key, but search results only
+   * return (and filters only accept) declared fields, so declare every key you need back, not just the
+   * ones you filter on.
+   */
   public static class MetadataFieldConfig {
 
     private String name;
-    private String type = "TEXT";
+    private MetadataFieldType type = MetadataFieldType.TEXT;
 
     public String getName() {
       return name;
@@ -187,11 +215,11 @@ public class RedisVectorStoreProperties {
       this.name = name;
     }
 
-    public String getType() {
+    public MetadataFieldType getType() {
       return type;
     }
 
-    public void setType(String type) {
+    public void setType(MetadataFieldType type) {
       this.type = type;
     }
   }

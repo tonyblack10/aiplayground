@@ -56,14 +56,30 @@ app:
       ssl: ${REDIS_SSL:false}
       # Each entry is registered as its own vector store (unique 'name'), all sharing
       # the Redis connection above. See:
-      # https://docs.spring.io/spring-ai/reference/1.1/api/vectordbs/redis.html#_manual_configuration
+      # https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html#_manual_configuration
       stores:
         - name: redisVectorStore
           display-name: Redis
           index-name: custom-index
           prefix: "custom-prefix:"
           vector-algorithm: HNSW
+          # Pinned to the OpenAI embedding width so a mismatched vector fails on upsert instead of
+          # being stored but silently never indexed. Change it together with the embedding model.
+          dimensions: 1536
           initialize-schema: true
+          # Redis stores every metadata key, but search only returns (and filters only accept) the
+          # fields declared here - keep in sync with app.rag.agentic.profiles.mcp.metadata-keys and the importers.
+          # Adding a field to an existing index needs it recreated: FT.DROPINDEX custom-index (no DD,
+          # keeps the documents) and restart; RediSearch then re-indexes the existing keys.
+          metadata-fields:
+            - name: source
+              type: TAG
+            - name: filename
+              type: TAG
+            - name: url
+              type: TAG
+            - name: title
+              type: TEXT
     agentic:
       query-rewrite:
         enabled: true        # one cheap LLM call per search; reliably improves vector-search recall/precision

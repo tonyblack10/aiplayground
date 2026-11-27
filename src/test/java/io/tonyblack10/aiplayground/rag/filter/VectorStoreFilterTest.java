@@ -125,7 +125,7 @@ class VectorStoreFilterTest {
     store.setName("redisVectorStore");
     RedisVectorStoreProperties.MetadataFieldConfig field = new RedisVectorStoreProperties.MetadataFieldConfig();
     field.setName("source");
-    field.setType("TAG");
+    field.setType(RedisVectorStoreProperties.MetadataFieldType.TAG);
     store.setMetadataFields(List.of(field));
     props.setStores(List.of(store));
 

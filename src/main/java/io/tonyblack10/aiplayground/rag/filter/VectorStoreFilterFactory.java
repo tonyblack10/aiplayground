@@ -36,7 +36,7 @@ public class VectorStoreFilterFactory {
     this.vectorStoreRegistry = vectorStoreRegistry;
     for (RedisVectorStoreProperties.StoreConfig store : redisVectorStoreProperties.getStores()) {
       Map<String, String> fields = new LinkedHashMap<>();
-      store.getMetadataFields().forEach(f -> fields.put(f.getName(), f.getType()));
+      store.getMetadataFields().forEach(f -> fields.put(f.getName(), f.getType().name()));
       redisIndexedFields.put(store.getName(), Map.copyOf(fields));
     }
   }
